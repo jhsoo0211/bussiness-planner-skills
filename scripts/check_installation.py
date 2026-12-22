@@ -134,7 +134,14 @@ def main():
             result = subprocess.run([sys.executable, "-B", str(scripts / "md_to_hwpx.py"), str(plan), str(tmp / "p.hwpx"),
                                      "--style", "form"], capture_output=True, text=True)
             assert result.returncode == 0 and "이슈 0건" in result.stdout, result.stdout + result.stderr
-            print("PASS hwpx build (form style, structure check)")
+            # 확장자는 jpg인데 내용은 png인 그림도 들어가야 한다(휴대폰·메신저로 받은 파일에 흔하다)
+            from PIL import Image
+            Image.new("RGB", (40, 30), "#cc3355").save(tmp / "shot.jpg", format="PNG")
+            (tmp / "pic.md").write_text("# 제목\n\n![사진](shot.jpg)\n", encoding="utf-8")
+            result = subprocess.run([sys.executable, "-B", str(scripts / "md_to_hwpx.py"), str(tmp / "pic.md"), str(tmp / "pic.hwpx")],
+                                    capture_output=True, text=True)
+            assert result.returncode == 0 and "그림 1)" in result.stdout, result.stdout + result.stderr
+            print("PASS hwpx build (form style, structure check, picture)")
     print("Static installation checks only; agent discovery and output quality are separate tests.")
 
 

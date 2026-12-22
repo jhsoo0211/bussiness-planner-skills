@@ -6,7 +6,7 @@
                              [--style form]
 서식: 제목(#·##·###)은 굵게 16/14/12pt, 불릿은 공문서 개조식(□ → ○ → - → ·, 기본 켬), 표는 테두리 + 머리행 음영·굵게,
 **굵게**는 굵은 글자로, 그림은 본문 폭(최대 160mm, 높이 120mm까지)으로 넣는다(alt 캡션은 --captions일 때만).
-필요: python-hwpx(pip install python-hwpx, Apache-2.0). 저장 뒤 구조 검증(validate)과 다시 읽기 대조를 한다.
+필요: python-hwpx 6 이상(pip install -U python-hwpx, Apache-2.0). 저장 뒤 구조 검증(validate)과 다시 읽기 대조를 한다.
 한계: 이 환경에서는 한컴오피스 렌더를 확인할 수 없다 — 글꼴·줄간격·표 너비는 한글 프로그램에서 1회 열어 확인한다.
 --style form은 완성 문서 서식(md_to_docx.py와 같은 표기): 회색 상자 제목, 장 띠, 주제구 밑줄, '- 소주제', 불릿 '- ·',
 연노랑 머리행, ```개요``` 양식 표(이름표 회색·칸 병합·그림은 칸 안에), 쪽 번호 '- n -'.
@@ -17,6 +17,7 @@ import os
 import re
 import sys
 import warnings
+from inspect import signature
 
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 
@@ -29,6 +30,8 @@ SIZES = {"title": 18, "square": 14, "chapter": 14, "section": 15, "sub": 12.5, "
 GOV = ["□", "○", "-", "·"]
 INLINE = re.compile(r"(\*\*[^*]+\*\*|\[[^\]]+\]\{\.underline\}|<u>[^<]+</u>)")
 IMG = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")
+# 문단 번호 인자 이름이 python-hwpx 6은 paragraph_index, 7은 paragraph다
+PARA_KEY = lambda doc: next(k for k in ("paragraph", "paragraph_index") if k in signature(doc.styles.apply_paragraph_format).parameters)
 PLAIN = lambda t: re.sub(r"<u>([^<]+)</u>", r"\1", re.sub(r"\[([^\]]+)\]\{\.underline\}", r"\1", t))
 
 
@@ -44,20 +47,20 @@ def build(md, resource_path, gov=True, captions=False, style="plain"):
     if form:
         md, forms = split_forms(md)
     marks = FORM_MARKS if form else GOV
-    bold = doc.ensure_run_style(bold=True)
-    uline = doc.ensure_run_style(underline=True)
-    heads = {1: doc.ensure_run_style(bold=True, size=16), 2: doc.ensure_run_style(bold=True, size=14),
-             3: doc.ensure_run_style(bold=True, size=12)}
-    kinds = {k: doc.ensure_run_style(bold=k != "square", size=v, underline=k == "topic") for k, v in SIZES.items()}
-    note = doc.ensure_run_style(size=9, color="#555555")
-    cell_head, cell_small = doc.ensure_run_style(bold=True, size=11), doc.ensure_run_style(size=10)
+    bold = doc.styles.ensure_run(bold=True)
+    uline = doc.styles.ensure_run(underline=True)
+    heads = {1: doc.styles.ensure_run(bold=True, size=16), 2: doc.styles.ensure_run(bold=True, size=14),
+             3: doc.styles.ensure_run(bold=True, size=12)}
+    kinds = {k: doc.styles.ensure_run(bold=k != "square", size=v, underline=k == "topic") for k, v in SIZES.items()}
+    note = doc.styles.ensure_run(size=9, color="#555555")
+    cell_head, cell_small = doc.styles.ensure_run(bold=True, size=11), doc.styles.ensure_run(size=10)
     aligns = {}
 
     def align(name):
         """정렬 문단 속성 id — 임시 문단에 서식을 주고 id만 받아 둔다(표 칸 문단에도 같은 id를 쓴다)."""
         if name not in aligns:
             tmp = doc.add_paragraph("")
-            doc.set_paragraph_format(paragraph_index=len(doc.paragraphs) - 1, alignment=name)
+            doc.styles.apply_paragraph_format(**{PARA_KEY(doc): len(doc.paragraphs) - 1}, alignment=name)
             aligns[name] = doc.paragraphs[-1].para_pr_id_ref
             tmp.remove()
         return aligns[name]
@@ -104,10 +107,10 @@ def build(md, resource_path, gov=True, captions=False, style="plain"):
             return
         from PIL import Image
         with Image.open(path) as im:
-            w, h = im.size
+            (w, h), fmt = im.size, im.format.lower()      # 확장자와 실제 형식이 다른 파일이 흔하다
         width = min(width_mm - 4, 62.0 * w / h)          # 개요 칸 그림 높이 62mm까지(docx와 같다)
         with open(path, "rb") as f:
-            bid = doc.add_image(f.read(), os.path.splitext(path)[1].lstrip(".").lower().replace("jpg", "jpeg"))
+            bid = doc.media.add_image(f.read(), fmt)
         p = cell.paragraphs[0]
         p.para_pr_id_ref = align("CENTER")
         p.add_picture(bid, width=int(width * MM), height=int(width * h / w * MM))
@@ -180,10 +183,10 @@ def build(md, resource_path, gov=True, captions=False, style="plain"):
             return
         from PIL import Image
         with Image.open(path) as im:
-            w, h = im.size
+            (w, h), fmt = im.size, im.format.lower()
         width = min(width, 120.0 * w / h)          # 높이 120mm까지(docx와 같은 상한)
         with open(path, "rb") as f:
-            doc.add_picture(f.read(), os.path.splitext(path)[1].lstrip(".").lower().replace("jpg", "jpeg"),
+            doc.add_picture(f.read(), fmt,
                             width_mm=width, height_mm=width * h / w)
         stats["picture"] += 1
 
@@ -293,7 +296,7 @@ def build(md, resource_path, gov=True, captions=False, style="plain"):
         else:
             para(text)
     if form:
-        doc.set_page_number(prefix="- ", suffix=" -")
+        doc.page.set_page_number(prefix="- ", suffix=" -")
     return doc, stats, missing
 
 
@@ -317,7 +320,7 @@ def main():
         md = f.read()
     res = args.resource_path or os.path.dirname(os.path.abspath(args.md))
     doc, stats, missing = build(md, res, gov=not args.no_gov_bullets, captions=args.captions, style=args.style)
-    doc.save_to_path(args.out)
+    (doc.save if hasattr(doc, "save") else doc.save_to_path)(args.out)   # 6은 save_to_path, 7은 save
     os.chmod(args.out, 0o644)                           # python-hwpx는 0600으로 쓴다 — 다른 산출물과 같은 권한으로
     report = doc.validate()
     issues = getattr(report, "issues", [])
